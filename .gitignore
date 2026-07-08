@@ -43,3 +43,6 @@ yarn-error.*
 # App Store Connect API key (secret, never commit)
 credentials/
 *.p8
+
+# local editor/tooling config stays local
+.claude/
