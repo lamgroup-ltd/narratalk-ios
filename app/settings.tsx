@@ -12,7 +12,7 @@
  *   - Blocked accounts: list + one-tap unblock.
  *   - Theme: four swatches.
  *   - App language: locale chips.
- *   - Signed in as: Clerk email + NarraID.
+ *   - Signed in as: NarraNetwork ID email + NarraID.
  *   - Sign out + Delete account (destructive zone, coral).
  *
  * House style: no em dashes, plain language. Behavior is unchanged from the
@@ -35,7 +35,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useNarraAuth } from '../src/lib/auth-context';
 import Svg, { Path, Polyline } from 'react-native-svg';
 
 import { useTheme, useSetTheme, fonts, shadows, type ThemeName } from '../src/theme/index';
@@ -321,8 +321,7 @@ export default function SettingsScreen() {
   const locale = useLocale();
   const getToken = useApiToken();
   const insets = useSafeAreaInsets();
-  const { signOut } = useAuth();
-  const { user } = useUser();
+  const { signOut, user } = useNarraAuth();
 
   // Push notification self-test: forces a fresh registration on tap (no cold-launch needed) and
   // reports exactly which step works or fails, then asks the server to push a test banner to this
@@ -557,9 +556,7 @@ export default function SettingsScreen() {
   const quietStartLabel = prefs?.quietHoursStart != null ? `${String(prefs.quietHoursStart).padStart(2, '0')}:00` : t('Off');
   const quietEndLabel = prefs?.quietHoursEnd != null ? `${String(prefs.quietHoursEnd).padStart(2, '0')}:00` : t('Off');
 
-  const clerkEmail =
-    user?.primaryEmailAddress?.emailAddress ??
-    user?.emailAddresses?.[0]?.emailAddress ?? '';
+  const accountEmail = user?.email ?? '';
 
   const displayName = (profile?.displayName ?? '').trim();
   const initial = displayName.slice(0, 1).toUpperCase() || '?';
@@ -885,7 +882,7 @@ export default function SettingsScreen() {
         {/* Signed in as. Web: a flat section above sign out. */}
         <View style={[styles.section, { borderBottomColor: th.border, paddingBottom: 14 }]}>
           <Text style={[styles.signedInLabel, { color: th.fg3 }]}>{t('Signed in as')}</Text>
-          <Text style={[styles.signedInEmail, { color: th.ink }]} numberOfLines={1}>{clerkEmail || t('(no email)')}</Text>
+          <Text style={[styles.signedInEmail, { color: th.ink }]} numberOfLines={1}>{accountEmail || t('(no email)')}</Text>
           {identityId ? (
             <Text style={[styles.narraId, { color: th.fg3 }]} numberOfLines={1}>
               NarraID: {identityId}

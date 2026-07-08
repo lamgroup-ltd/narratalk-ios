@@ -2,8 +2,8 @@
  * Auth visual kit — shared building blocks for the sign-in / sign-up screens.
  *
  * Reskinned to design_handoff_rn_ios/screens/01-AUTH.md. These are presentation
- * components only: they hold no auth state and emit plain callbacks, so the Clerk
- * flow in app/sign-in.tsx and app/sign-up.tsx stays untouched.
+ * components only: they hold no auth state and emit plain callbacks, so the
+ * NarraID flow in app/sign-in.tsx and app/sign-up.tsx stays untouched.
  *
  *   AuthShell    butterfly mascot + "NarraTalk" Fredoka wordmark lockup
  *   AuthTabs     segmented Sign in / Create pill
