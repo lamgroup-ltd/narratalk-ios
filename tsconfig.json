@@ -1,0 +1,17 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      "@narratalk/i18n": ["../../packages/narratalk-i18n/src/index.ts"],
+      "@narratalk/domain": ["../../packages/narratalk-domain/src/index.ts"],
+      "@narratalk/narralanguage-edge": ["../../packages/narralanguage-edge/src/index.ts"]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
+  ]
+}

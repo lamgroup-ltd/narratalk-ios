@@ -1,0 +1,137 @@
+{
+  "expo": {
+    "name": "NarraTalk",
+    "slug": "narratalk",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.narranetwork.narratalk",
+      "backgroundColor": "#FFF7F5",
+      "buildNumber": "25",
+      "infoPlist": {
+        "NSCameraUsageDescription": "NarraTalk uses your camera to take photos and videos for messages and moments.",
+        "NSMicrophoneUsageDescription": "NarraTalk uses your microphone for voice messages and calls.",
+        "NSPhotoLibraryUsageDescription": "NarraTalk accesses your photos to share in messages and moments.",
+        "NSPhotoLibraryAddUsageDescription": "NarraTalk saves photos from your conversations.",
+        "NSContactsUsageDescription": "NarraTalk can suggest friends from your contacts.",
+        "UIBackgroundModes": [
+          "remote-notification",
+          "audio",
+          "voip"
+        ],
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "entitlements": {
+        "aps-environment": "production"
+      }
+    },
+    "android": {
+      "package": "com.narranetwork.narratalk",
+      "backgroundColor": "#FFF7F5",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#FFF7F5"
+      },
+      "permissions": [
+        "RECORD_AUDIO",
+        "CAMERA",
+        "READ_CONTACTS",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FFF7F5",
+          "imageWidth": 200
+        }
+      ],
+      [
+        "expo-secure-store",
+        {}
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "NarraTalk uses your camera to scan QR codes to add friends."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "NarraTalk accesses your photos to share images in messages."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#EFA9B8",
+          "sounds": []
+        }
+      ],
+      "@livekit/react-native-expo-plugin",
+      "@config-plugins/react-native-webrtc",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "NarraTalk uses your microphone for voice messages and calls."
+        }
+      ],
+      "expo-video",
+      "expo-document-picker",
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "NarraTalk can suggest friends from your contacts. Only hashed phone numbers are sent."
+        }
+      ],
+      "expo-callkit-telecom",
+      "expo-image",
+      "./plugins/withNotificationServiceExtension"
+    ],
+    "scheme": "narratalk",
+    "backgroundColor": "#FFF7F5",
+    "experiments": {
+      "typedRoutes": true
+    },
+    "owner": "tlportraitz",
+    "updates": {
+      "url": "https://u.expo.dev/0fdc6b48-f1da-4798-9de4-a77e84578a20",
+      "enabled": true,
+      "fallbackToCacheTimeout": 0
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "0fdc6b48-f1da-4798-9de4-a77e84578a20",
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "NotificationService",
+                  "bundleIdentifier": "com.narranetwork.narratalk.NotificationService"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "router": {}
+    },
+    "sdkVersion": "56.0.0"
+  }
+}
