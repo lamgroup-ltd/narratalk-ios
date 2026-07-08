@@ -6,8 +6,9 @@
  */
 import { useEffect, useState } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
-import { useAuth } from '@clerk/clerk-expo';
 import { Redirect } from 'expo-router';
+import { useNarraAuth } from '../src/lib/auth-context';
+import { getNarraIdAccessToken } from '../src/lib/narraid';
 import { getNarraToken } from '../src/lib/session';
 import { useTheme, fonts } from '../src/theme';
 import { ButterflyMark } from '../src/components/icons';
@@ -15,7 +16,7 @@ import { ButterflyMark } from '../src/components/icons';
 type State = 'loading' | 'signed-out' | 'needs-onboarding' | 'ready';
 
 export default function Index() {
-  const { isSignedIn, isLoaded, getToken } = useAuth();
+  const { isSignedIn, isLoaded } = useNarraAuth();
   const t_ = useTheme();
   const [state, setState] = useState<State>('loading');
 
@@ -26,7 +27,7 @@ export default function Index() {
     // Signed in: exchange for NarraTalk token, then check profile completeness.
     (async () => {
       try {
-        const bearer = await getNarraToken(getToken);
+        const bearer = await getNarraToken(getNarraIdAccessToken);
         const res = await fetch('https://narratalk.app/v1/profile/me', {
           headers: { authorization: `Bearer ${bearer}` },
         });
@@ -38,7 +39,7 @@ export default function Index() {
         setState('ready');
       }
     })();
-  }, [isLoaded, isSignedIn, getToken]);
+  }, [isLoaded, isSignedIn]);
 
   if (state === 'loading') {
     // Branded splash: butterfly + wordmark lockup over the themed bg, matching

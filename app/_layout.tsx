@@ -3,8 +3,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Stack } from 'expo-router';
-import { ClerkProvider, ClerkLoaded } from '@clerk/clerk-expo';
-import * as SecureStore from 'expo-secure-store';
 import { useFonts } from 'expo-font';
 import {
   Fredoka_400Regular,
@@ -30,19 +28,10 @@ import {
   GochiHand_400Regular,
 } from '@expo-google-fonts/gochi-hand';
 import { ThemeProvider } from '../src/theme/index';
+import { NarraAuthProvider } from '../src/lib/auth-context';
 // LiveKit WebRTC globals must be registered before any LiveKit API is used.
 import { registerGlobals } from '@livekit/react-native';
 registerGlobals();
-
-// Public publishable key -- safe to embed in client code.
-const CLERK_PUBLISHABLE_KEY = 'pk_test_bW9kZXN0LWNveW90ZS03MC5jbGVyay5hY2NvdW50cy5kZXYk';
-
-const tokenCache = {
-  getToken: (key: string) => SecureStore.getItemAsync(key),
-  saveToken: (key: string, token: string) => SecureStore.setItemAsync(key, token),
-  clearToken: (key: string) =>
-    SecureStore.deleteItemAsync(key).catch(() => {}),
-};
 
 export default function RootLayout() {
   // Load the design fonts. The registered family-name keys (e.g.
@@ -80,8 +69,7 @@ export default function RootLayout() {
           screens (so the Photowall multi-select toolbar rendered under the Dynamic Island). */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <ThemeProvider>
-          <ClerkProvider publishableKey={CLERK_PUBLISHABLE_KEY} tokenCache={tokenCache}>
-            <ClerkLoaded>
+          <NarraAuthProvider>
               <StatusBar style="dark" />
               <Stack screenOptions={{ headerShown: false }}>
               <Stack.Screen name="index" />
@@ -113,8 +101,7 @@ export default function RootLayout() {
               <Stack.Screen name="memory-lane" options={{ headerShown: false }} />
               <Stack.Screen name="flashback/[id]" options={{ headerShown: false, presentation: 'fullScreenModal', animation: 'fade' }} />
               </Stack>
-            </ClerkLoaded>
-          </ClerkProvider>
+          </NarraAuthProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
-    "@clerk/clerk-expo": "^2.19.31",
     "@config-plugins/react-native-webrtc": "15.0.1",
     "@expo-google-fonts/caveat": "^0.4.2",
     "@expo-google-fonts/fredoka": "^0.4.1",
