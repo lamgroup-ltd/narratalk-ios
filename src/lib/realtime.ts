@@ -46,7 +46,19 @@ export interface RealtimeHandlers {
 export function subscribeToChannel(
   getBearer: () => Promise<string>,
   channel: string,
-  handlers: { onEvent: (data: unknown) => void; onResync?: () => void },
+  handlers: {
+    onEvent: (data: unknown) => void;
+    onResync?: () => void;
+    /**
+     * Presence (channels with it enabled, e.g. the wall namespace): onPresence fires
+     * once after each (re)subscribe with everyone currently in the channel; onJoin and
+     * onLeave stream the changes after that. user is the NarraID identity id the
+     * connection token was minted for.
+     */
+    onPresence?: (users: string[]) => void;
+    onJoin?: (user: string) => void;
+    onLeave?: (user: string) => void;
+  },
 ): () => void {
   // Resolve a FRESH bearer on every token fetch (connect + every expiry-driven refresh).
   // Capturing one bearer here was the bug behind the realtime 401s: a 12h token expired and
@@ -63,7 +75,22 @@ export function subscribeToChannel(
   sub.on('subscribed', (ctx) => {
     // Only resync when Centrifugo could not recover the missed events.
     if (!(ctx as { recovered?: boolean }).recovered) handlers.onResync?.();
+    if (handlers.onPresence) {
+      void sub
+        .presence()
+        .then((p) => {
+          const users = Object.values(p.clients ?? {})
+            .map((c) => (c as { user?: string }).user ?? '')
+            .filter(Boolean);
+          handlers.onPresence?.(Array.from(new Set(users)));
+        })
+        .catch(() => {
+          /* presence is decoration; the wall works without it */
+        });
+    }
   });
+  if (handlers.onJoin) sub.on('join', (ctx) => handlers.onJoin?.((ctx.info as { user?: string })?.user ?? ''));
+  if (handlers.onLeave) sub.on('leave', (ctx) => handlers.onLeave?.((ctx.info as { user?: string })?.user ?? ''));
   sub.subscribe();
   centrifuge.connect();
 

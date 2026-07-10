@@ -112,3 +112,27 @@ export function prefetchMessages(id: string, fetcher: () => Promise<MessageDto[]
 export function takeInflightMessages(id: string): Promise<MessageDto[]> | undefined {
   return inflight.get(id);
 }
+
+/** Storage & data (settings slice 4): how many conversations hold a local cache. */
+export async function countCachedConversations(): Promise<number> {
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    return keys.filter((k) => k.startsWith('msgcache:')).length;
+  } catch {
+    return 0;
+  }
+}
+
+/** Clear every conversation's local message cache (memory + disk). Threads refetch
+ *  from the server on next open; nothing server-side changes. */
+export async function clearAllMessageCaches(): Promise<void> {
+  try {
+    mem.clear();
+    for (const t of writeTimers.values()) clearTimeout(t);
+    writeTimers.clear();
+    const keys = (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith('msgcache:'));
+    if (keys.length > 0) await AsyncStorage.multiRemove(keys);
+  } catch {
+    /* best-effort */
+  }
+}

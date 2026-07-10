@@ -70,6 +70,8 @@ import {
   type PersonResult,
   type WallItemKind,
 } from '../../src/lib/api';
+import { subscribeToChannel } from '../../src/lib/realtime';
+import { WallGiftsSheet } from '../../src/components/WallGiftsSheet';
 import { useTheme, fonts } from '../../src/theme';
 
 // ---------------------------------------------------------------------------
@@ -178,12 +180,19 @@ interface WallCommentDto {
 function str(props: Record<string, unknown>, key: string): string {
   return typeof props[key] === 'string' ? (props[key] as string) : '';
 }
-function snapEdges(nx: number, ny: number, w: number, h: number, canvasW: number): { x: number; y: number; snapX: boolean; snapY: boolean } {
+export type SnapGuideKind = 'left' | 'right' | 'centerX' | 'top' | null;
+
+function snapEdges(
+  nx: number, ny: number, w: number, h: number, canvasW: number,
+): { x: number; y: number; snapX: boolean; snapY: boolean; guide: SnapGuideKind } {
   let x = nx, y = ny, snapX = false, snapY = false;
-  if (Math.abs(nx) < EDGE_SNAP_PX) { x = 0; snapX = true; }
-  else if (Math.abs(nx + w - canvasW) < EDGE_SNAP_PX) { x = canvasW - w; snapX = true; }
-  if (Math.abs(ny) < EDGE_SNAP_PX) { y = 0; snapY = true; }
-  return { x, y, snapX, snapY };
+  let guide: SnapGuideKind = null;
+  if (Math.abs(nx) < EDGE_SNAP_PX) { x = 0; snapX = true; guide = 'left'; }
+  else if (Math.abs(nx + w - canvasW) < EDGE_SNAP_PX) { x = canvasW - w; snapX = true; guide = 'right'; }
+  // Wall-center snap (slice A): the neat user's straightener. Item CENTER to canvas center.
+  else if (Math.abs(nx + w / 2 - canvasW / 2) < EDGE_SNAP_PX) { x = canvasW / 2 - w / 2; snapX = true; guide = 'centerX'; }
+  if (Math.abs(ny) < EDGE_SNAP_PX) { y = 0; snapY = true; if (!guide) guide = 'top'; }
+  return { x, y, snapX, snapY, guide };
 }
 function nearestSnap(angle: number): number | null {
   const normalized = ((angle % 360) + 360) % 360;
@@ -868,6 +877,8 @@ interface BoardItemProps {
   onSendToBack: (id: string) => void;
   onComment: (id: string) => void;
   onSlotPress: (id: string) => void;
+  /** Reports which snap guide the drag is currently engaged with (slice A); null on release. */
+  onSnapGuide?: (guide: SnapGuideKind) => void;
   scrollRef: React.RefObject<ScrollView | null>;
 }
 
@@ -880,7 +891,7 @@ const BoardItem = React.memo(function BoardItem({
   commentCount, screenH,
   onSelect, onDeselect, onMoveEnd, onResizeEnd, onMoveStart, onDragging,
   onToggleMultiSelect, onDuplicate, onDelete, onBringForward, onSendBack,
-  onBringToFront, onSendToBack, onComment, onSlotPress, scrollRef,
+  onBringToFront, onSendToBack, onComment, onSlotPress, onSnapGuide, scrollRef,
 }: BoardItemProps) {
   const x = useSharedValue(item.x);
   const y = useSharedValue(item.y);
@@ -888,6 +899,10 @@ const BoardItem = React.memo(function BoardItem({
   const h = useSharedValue(item.h);
   const rot = useSharedValue(item.rot ?? 0);
   const itemScale = useSharedValue(1.0);
+  // Lift (slice A): 0 at rest, 1 while held. Drives the pickup shadow and the slight
+  // rise toward the finger. At rest it contributes NOTHING, so idle rendering is
+  // byte-identical to before this change.
+  const lifted = useSharedValue(0);
   const popScale = useSharedValue(item._pop ? 0.4 : 1.0);
   const popOpacity = useSharedValue(item._pop ? 0 : 1);
   const showAngleLabel = useSharedValue(false);
@@ -898,6 +913,11 @@ const BoardItem = React.memo(function BoardItem({
   const moveHandleActive = useRef(false);
   const resizeHandleActive = useRef(false);
   const lastSnapDeg = useRef<number | null>(null);
+  const lastGuideRef = useRef<SnapGuideKind>(null);
+  const reportSnapGuide = useCallback((g: SnapGuideKind) => { onSnapGuide?.(g); }, [onSnapGuide]);
+  const clearSnapGuide = useCallback(() => {
+    if (lastGuideRef.current !== null) { lastGuideRef.current = null; onSnapGuide?.(null); }
+  }, [onSnapGuide]);
   const [localDragging, setLocalDragging] = useState(false);
 
   const intentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -908,9 +928,17 @@ const BoardItem = React.memo(function BoardItem({
   const startItemY = useRef(0);
 
   useEffect(() => {
-    x.value = item.x; y.value = item.y;
-    w.value = item.w; h.value = item.h;
-    rot.value = item.rot ?? 0;
+    // While MY fingers are on this item, server echoes and remote refreshes must not
+    // yank it (the drag owns the truth until commit). Once idle, remote changes GLIDE
+    // into place instead of teleporting: someone else nudging a magnet across the door
+    // should look like a hand moved it (slice C).
+    if (isDraggingRef.current || isResizingRef.current) return;
+    const glide = { duration: 220 };
+    x.value = withTiming(item.x, glide);
+    y.value = withTiming(item.y, glide);
+    w.value = withTiming(item.w, glide);
+    h.value = withTiming(item.h, glide);
+    rot.value = withTiming(item.rot ?? 0, glide);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.x, item.y, item.w, item.h, item.rot]);
 
@@ -950,7 +978,8 @@ const BoardItem = React.memo(function BoardItem({
         startItemY.current = y.value;
         runOnJS(hapticPickup)();
         runOnJS(disableScroll)();
-        itemScale.value = withTiming(1.05, { duration: 80 });
+        itemScale.value = withTiming(1.06, { duration: 90 });
+        lifted.value = withTiming(1, { duration: 120 });
       }
     })
     .onTouchesMove((_e, state) => {
@@ -966,11 +995,23 @@ const BoardItem = React.memo(function BoardItem({
       const snapped = snapEdges(nx, ny, w.value, h.value, CANVAS_W);
       x.value = snapped.x;
       y.value = snapped.y;
+      // Guide lines + a tick when a snap ENGAGES (transitions only; never per-frame).
+      if (snapped.guide !== lastGuideRef.current) {
+        lastGuideRef.current = snapped.guide;
+        runOnJS(reportSnapGuide)(snapped.guide);
+        if (snapped.guide) runOnJS(hapticSnap)();
+      }
     })
     .onEnd(() => {
       isDraggingRef.current = false;
       moveHandleActive.current = false;
-      itemScale.value = withTiming(1.0, { duration: 100 });
+      // Settle: a breath of overshoot then a spring home, the magnet biting the door.
+      itemScale.value = withSequence(
+        withTiming(1.02, { duration: 50 }),
+        withSpring(1.0, { damping: 13, stiffness: 260 }),
+      );
+      lifted.value = withTiming(0, { duration: 160 });
+      runOnJS(clearSnapGuide)();
       runOnJS(hapticDrop)();
       runOnJS(commitMove)();
       runOnJS(enableScroll)();
@@ -980,7 +1021,9 @@ const BoardItem = React.memo(function BoardItem({
       if (isDraggingRef.current) {
         isDraggingRef.current = false;
         moveHandleActive.current = false;
-        itemScale.value = withTiming(1.0, { duration: 100 });
+        itemScale.value = withSpring(1.0, { damping: 13, stiffness: 260 });
+        lifted.value = withTiming(0, { duration: 160 });
+        runOnJS(clearSnapGuide)();
         runOnJS(enableScroll)();
         runOnJS(setDraggingFalse)();
       }
@@ -988,14 +1031,15 @@ const BoardItem = React.memo(function BoardItem({
 
   const longPressMoveGesture = Gesture.LongPress()
     .runOnJS(true)
-    .minDuration(500)
+    .minDuration(250)
     .onStart(() => {
       startItemX.current = x.value;
       startItemY.current = y.value;
       isDraggingRef.current = true;
       runOnJS(hapticPickup)();
       runOnJS(disableScroll)();
-      itemScale.value = withTiming(1.05, { duration: 80 });
+      itemScale.value = withTiming(1.06, { duration: 90 });
+      lifted.value = withTiming(1, { duration: 120 });
       runOnJS(setDraggingTrue)();
     });
 
@@ -1073,7 +1117,10 @@ const BoardItem = React.memo(function BoardItem({
     .runOnJS(true)
     .onBegin(() => { twoFingerStartW.current = w.value; twoFingerStartH.current = h.value; })
     .onUpdate((e) => { w.value = Math.max(60, twoFingerStartW.current * e.scale); h.value = Math.max(60, twoFingerStartH.current * e.scale); })
-    .onEnd(() => { runOnJS(commitResize)(); });
+    .onEnd(() => {
+      itemScale.value = withSequence(withTiming(1.015, { duration: 40 }), withSpring(1.0, { damping: 14 }));
+      runOnJS(commitResize)();
+    });
 
   const itemRotation = Gesture.Rotation()
     .runOnJS(true)
@@ -1100,12 +1147,18 @@ const BoardItem = React.memo(function BoardItem({
     left: 0, top: 0,
     width: w.value, height: h.value,
     transform: [
-      { translateX: x.value }, { translateY: y.value },
+      { translateX: x.value }, { translateY: y.value - 4 * lifted.value },
       { rotate: `${rot.value}deg` },
       { scale: itemScale.value * popScale.value },
     ],
     opacity: popOpacity.value,
     zIndex: item.z ?? 1,
+    // The pickup shadow: nothing at rest, a real held-above-the-door drop while lifted.
+    shadowColor: '#4A3A55',
+    shadowOpacity: 0.28 * lifted.value,
+    shadowRadius: 6 + 8 * lifted.value,
+    shadowOffset: { width: 0, height: 4 + 6 * lifted.value },
+    elevation: 8 * lifted.value,
   }));
 
   const showLabelStyle = useAnimatedStyle(() => ({
@@ -1211,12 +1264,17 @@ const BoardItem = React.memo(function BoardItem({
 // PhotowallHeader
 // ---------------------------------------------------------------------------
 function PhotowallHeader({
-  wall, walls, activeIdx, surface, multiSelectMode,
-  onSwitchWall, onSwitchSurface, onInvite,
+  wall, walls, activeIdx, surface, multiSelectMode, presence, giftCount,
+  onSwitchWall, onSwitchSurface, onInvite, onGifts,
 }: {
   wall: WallDto | null; walls: WallDto[]; activeIdx: number; surface: string;
   multiSelectMode: boolean;
+  /** Who else is at the fridge right now (slice C, Centrifugo presence). */
+  presence: { identityId: string; displayName: string; avatarUrl?: string }[];
+  /** Pending gifts waiting in the tray (slice D). */
+  giftCount: number;
   onSwitchWall: (idx: number) => void; onSwitchSurface: (s: string) => void; onInvite: () => void;
+  onGifts: () => void;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -1231,14 +1289,52 @@ function PhotowallHeader({
           <Text style={[hdrStyles.sub, { color: theme.fg2 }]}>Private wall</Text>
         </View>
         <View style={hdrStyles.actions}>
+          {presence.length > 0 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 2 }}>
+              {presence.slice(0, 3).map((p, i) => (
+                <View
+                  key={p.identityId}
+                  style={{
+                    width: 24, height: 24, borderRadius: 8,
+                    marginLeft: i === 0 ? 0 : -7,
+                    borderWidth: 1.5, borderColor: theme.surface,
+                    backgroundColor: theme.grapeSoft,
+                    alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+                  }}
+                >
+                  {p.avatarUrl ? (
+                    <Image source={{ uri: p.avatarUrl }} style={{ width: '100%', height: '100%' }} contentFit="cover" cachePolicy="memory-disk" transition={0} />
+                  ) : (
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: theme.grape }}>
+                      {(p.displayName || '?').slice(0, 1).toUpperCase()}
+                    </Text>
+                  )}
+                </View>
+              ))}
+              {presence.length > 3 ? (
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.fg2, marginLeft: 3 }}>+{presence.length - 3}</Text>
+              ) : null}
+            </View>
+          ) : null}
           <View style={[hdrStyles.privacyPill, { backgroundColor: '#E7F3ED' }]}>
             <Text style={hdrStyles.privacyText}>Private</Text>
           </View>
           <Pressable onPress={onInvite} style={[hdrStyles.iconBtn, { borderColor: theme.border }]} hitSlop={8}>
             <Text style={[hdrStyles.iconBtnText, { color: theme.ink }]}>+</Text>
           </Pressable>
-          <Pressable style={[hdrStyles.iconBtn, { borderColor: theme.border }]} hitSlop={8}>
+          <Pressable onPress={onGifts} style={[hdrStyles.iconBtn, { borderColor: theme.border }]} hitSlop={8}>
             <Text style={[hdrStyles.iconBtnText, { color: theme.ink }]}>gift</Text>
+            {giftCount > 0 ? (
+              <View
+                style={{
+                  position: 'absolute', top: -5, right: -5, minWidth: 17, height: 17,
+                  borderRadius: 9, backgroundColor: theme.grape,
+                  alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4,
+                }}
+              >
+                <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>{giftCount}</Text>
+              </View>
+            ) : null}
           </Pressable>
         </View>
       </View>
@@ -1677,6 +1773,9 @@ function BoardCanvas({
 }: BoardCanvasProps) {
   const { width: screenW } = useWindowDimensions();
   const scale = screenW / CANVAS_W;
+  // Which snap guide the active drag is engaged with (slice A). Transition-driven from
+  // the dragged item, so this re-renders only when a snap engages or releases.
+  const [snapGuide, setSnapGuide] = useState<SnapGuideKind>(null);
 
   const canvasZoom = useSharedValue(1.0);
   const lastCanvasZoom = useSharedValue(1.0);
@@ -1779,10 +1878,29 @@ function BoardCanvas({
         <Animated.View style={[{ width: CANVAS_W, height: canvasH, transformOrigin: 'top left' }, canvasAnimStyle]}>
           <SurfaceBackground surface={surface} width={CANVAS_W} height={canvasH} />
           <DotGrid width={CANVAS_W} height={canvasH} />
+          {snapGuide ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                backgroundColor: 'rgba(201, 139, 176, 0.55)',
+                ...(snapGuide === 'top'
+                  ? { left: 0, right: 0, top: 0, height: 2 }
+                  : {
+                      top: 0,
+                      bottom: 0,
+                      width: 2,
+                      left: snapGuide === 'left' ? 0 : snapGuide === 'right' ? CANVAS_W - 2 : CANVAS_W / 2 - 1,
+                    }),
+                zIndex: 99998,
+              }}
+            />
+          ) : null}
 
           {items.map((item) => (
             <BoardItem
               key={item.id}
+              onSnapGuide={setSnapGuide}
               item={item}
               selected={selectedId === item.id}
               multiSelectMode={multiSelectMode}
@@ -1945,6 +2063,146 @@ export default function PhotowallTab() {
     } catch { /* leave prev */ }
   }, []);
 
+  // --- The LIVE wall (slice C) ---
+  // Everyone at the fridge sees changes as they happen: placements pop in with a tick,
+  // moves glide, deletions leave. My own writes echo back on the channel, so ops I just
+  // made are suppressed by id for a short window instead of double-applied.
+  const recentLocalOpsRef = useRef<Map<string, number>>(new Map());
+  const markLocalOp = useCallback((id: string) => {
+    recentLocalOpsRef.current.set(id, Date.now());
+    if (recentLocalOpsRef.current.size > 200) {
+      const cutoff = Date.now() - 5000;
+      for (const [k, ts] of recentLocalOpsRef.current) if (ts < cutoff) recentLocalOpsRef.current.delete(k);
+    }
+  }, []);
+  const isLocalEcho = useCallback((id: string) => {
+    const ts = recentLocalOpsRef.current.get(id);
+    return ts !== undefined && Date.now() - ts < 2500;
+  }, []);
+  const [presentIds, setPresentIds] = useState<string[]>([]);
+  const [giftsOpen, setGiftsOpen] = useState(false);
+  const [giftPendingCount, setGiftPendingCount] = useState(0);
+  const loadGiftCount = useCallback(async () => {
+    if (!wallId) return;
+    try {
+      const tok = await getToken();
+      const rows = await api.listWallGifts(tok, wallId);
+      setGiftPendingCount(rows.filter((g) => g.state === 'pending').length);
+    } catch { /* badge is decoration */ }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallId]);
+  useEffect(() => { void loadGiftCount(); }, [loadGiftCount]);
+  const [presentProfiles, setPresentProfiles] = useState<{ identityId: string; displayName: string; avatarUrl?: string }[]>([]);
+  const myIdRef = useRef('');
+
+  useEffect(() => {
+    if (presentIds.length === 0) { setPresentProfiles([]); return; }
+    let alive = true;
+    void (async () => {
+      try {
+        const tok = await getToken();
+        const resolved = await api.resolveChatProfiles(tok, presentIds);
+        if (!alive) return;
+        setPresentProfiles(presentIds.map((id) => {
+          const prof = resolved.find((r) => r.identityId === id);
+          const entry: { identityId: string; displayName: string; avatarUrl?: string } = {
+            identityId: id,
+            displayName: prof?.displayName ?? id.slice(0, 6),
+          };
+          if (prof?.avatarUrl) entry.avatarUrl = prof.avatarUrl;
+          return entry;
+        }));
+      } catch { /* chips degrade to initials-of-id */ }
+    })();
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presentIds]);
+
+  useEffect(() => {
+    if (!wallId) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const tok = await getToken();
+        const me = await api.whoami(tok);
+        if (alive) myIdRef.current = me.identityId;
+      } catch { /* presence self-filter degrades gracefully */ }
+    })();
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    const refreshLive = async (): Promise<void> => {
+      try {
+        const tok = await getToken();
+        const bundle: WallBundleDto = await api.getWall(tok, wallId);
+        if (!alive) return;
+        setItems((prev) => {
+          const prevIds = new Set(prev.map((i) => i.id));
+          const anyNew = bundle.items.some((i) => !prevIds.has(i.id) && !isLocalEcho(i.id));
+          if (anyNew) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          return bundle.items.map((it) =>
+            prevIds.has(it.id) || isLocalEcho(it.id) ? it : { ...it, _pop: true },
+          );
+        });
+        setZOrder(bundle.items.map((i) => i.id));
+        zTopRef.current = bundle.items.reduce((m, it) => Math.max(m, it.z ?? 1), zTopRef.current);
+      } catch { /* keep current view */ }
+    };
+    const refreshSoon = (): void => {
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => { void refreshLive(); }, 350);
+    };
+    const unsub = subscribeToChannel(getToken, `wall:${wallId}`, {
+      onEvent: (data) => {
+        const ev = data as { type?: string; itemId?: string; moves?: WallItemMove[] };
+        if (!ev?.type || !alive) return;
+        switch (ev.type) {
+          case 'item.placed':
+            if (ev.itemId && isLocalEcho(ev.itemId)) return;
+            refreshSoon();
+            break;
+          case 'items.moved': {
+            const remote = (ev.moves ?? []).filter((m) => !isLocalEcho(m.id));
+            if (remote.length === 0) return;
+            setItems((prev) => prev.map((it) => {
+              const m = remote.find((mv) => mv.id === it.id);
+              return m ? { ...it, ...m } : it;
+            }));
+            break;
+          }
+          case 'item.deleted':
+            if (ev.itemId && isLocalEcho(ev.itemId)) return;
+            if (ev.itemId) {
+              setItems((prev) => prev.filter((it) => it.id !== ev.itemId));
+              setZOrder((prev) => prev.filter((id) => id !== ev.itemId));
+            }
+            break;
+          case 'item.edited':
+            if (ev.itemId && isLocalEcho(ev.itemId)) return;
+            refreshSoon();
+            break;
+          case 'gift.received':
+          case 'gift.placed':
+            refreshSoon();
+            void loadGiftCount();
+            break;
+          default:
+            // comments, invites, wall.updated: cheap debounced refresh.
+            refreshSoon();
+            break;
+        }
+      },
+      onResync: refreshSoon,
+      onPresence: (users) => { if (alive) setPresentIds(users.filter((u) => u && u !== myIdRef.current)); },
+      onJoin: (u) => { if (alive && u && u !== myIdRef.current) setPresentIds((p) => (p.includes(u) ? p : [...p, u])); },
+      onLeave: (u) => { if (alive) setPresentIds((p) => p.filter((x) => x !== u)); },
+    });
+    return () => {
+      alive = false;
+      if (debounce) clearTimeout(debounce);
+      unsub();
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallId]);
+
   const switchWall = useCallback(async (idx: number) => {
     const w = walls[idx];
     if (!w || !bearer) return;
@@ -2054,6 +2312,7 @@ export default function PhotowallTab() {
   }, []);
 
   const onMoveEnd = useCallback((id: string, nx: number, ny: number) => {
+    markLocalOp(id);
     const x = Math.round(nx), y = Math.round(ny);
     setItems((prev) => {
       const old = prev.find((it) => it.id === id);
@@ -2070,6 +2329,7 @@ export default function PhotowallTab() {
   }, [flushMoves, pushUndo]);
 
   const onResizeEnd = useCallback((id: string, nw: number, nh: number, nrot: number) => {
+    markLocalOp(id);
     const w = Math.round(nw), h = Math.round(nh), rot = Math.round(nrot * 10) / 10;
     setItems((prev) => {
       const old = prev.find((it) => it.id === id);
@@ -2147,6 +2407,7 @@ export default function PhotowallTab() {
     if (!wallId || !bearer) return;
     void (async () => {
       const tok = await getToken();
+      markLocalOp(id);
       await api.deleteWallItem(tok, wallId, id);
     })().catch(() => {});
   }, [wallId, bearer, getToken, selectedId]);
@@ -2271,6 +2532,7 @@ export default function PhotowallTab() {
     setZOrder((prev) => [...prev, tempId]);
     try {
       const res = await api.placeWallItem(tok, wallId, { kind, x: cx, y: cy, w: iw, h: ih, rot, z, props: extraProps });
+      markLocalOp(res.id);
       const placed: LocalItem = { ...tempItem, id: res.id, _temp: false, _pop: false };
       setItems((prev) => prev.map((it) => it.id === tempId ? placed : it));
       setZOrder((prev) => prev.map((x2) => x2 === tempId ? res.id : x2));
@@ -2330,6 +2592,7 @@ export default function PhotowallTab() {
       const tok = await getToken();
       const fileRef = await api.uploadFile(tok, asset.uri, asset.uri.split('/').pop() ?? 'photo.jpg', asset.mimeType ?? 'image/jpeg');
       if (!wallId) return;
+      markLocalOp(slotId);
       await api.editWallItem(tok, wallId, slotId, { url: fileRef.fileUrl });
       setItems((prev) => prev.map((it) => it.id === slotId ? { ...it, kind: 'photo', props: { url: fileRef.fileUrl } } : it));
     } catch {
@@ -2360,7 +2623,7 @@ export default function PhotowallTab() {
             setZOrder((prev) => prev.filter((x2) => x2 !== id));
             if (selectedId === id) setSelectedId(null);
             if (!wallId || !bearer) return;
-            try { const tok = await getToken(); await api.deleteWallItem(tok, wallId, id); } catch { /* best-effort */ }
+            try { markLocalOp(id); const tok = await getToken(); await api.deleteWallItem(tok, wallId, id); } catch { /* best-effort */ }
           },
         },
       ],
@@ -2381,6 +2644,7 @@ export default function PhotowallTab() {
           exitMultiSelect();
           if (!wallId || !bearer) return;
           const tok = await getToken();
+          ids.forEach(markLocalOp);
           await Promise.all(ids.map((id) => api.deleteWallItem(tok, wallId, id).catch(() => {})));
         },
       },
@@ -2460,6 +2724,9 @@ export default function PhotowallTab() {
               walls={walls}
               activeIdx={activeWallIdx}
               surface={wallSurface}
+              presence={presentProfiles}
+              giftCount={giftPendingCount}
+              onGifts={() => setGiftsOpen(true)}
               multiSelectMode={multiSelectMode}
               onSwitchWall={switchWall}
               onSwitchSurface={(s) => setWallSurface(s)}
@@ -2529,6 +2796,17 @@ export default function PhotowallTab() {
 
           {/* First-time tooltips */}
           {showTooltips && <WalkthroughTooltips onDone={dismissTooltips} />}
+
+          {/* Gifts tray (slice D) */}
+          {giftsOpen && wallId ? (
+            <WallGiftsSheet
+              visible={giftsOpen}
+              wallId={wallId}
+              onClose={() => setGiftsOpen(false)}
+              onGiftsChanged={setGiftPendingCount}
+              onPlaced={() => setGiftsOpen(false)}
+            />
+          ) : null}
 
           {/* Invite modal */}
           {inviteVisible && (

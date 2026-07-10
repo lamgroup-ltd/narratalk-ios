@@ -130,6 +130,28 @@ export default function MomentComposeScreen() {
   const [picked, setPicked] = useState<Picked[]>(initial?.media ?? []);
   const [uploading, setUploading] = useState(false);
   const [audience, setAudience] = useState<StoryAudienceKind>('everyone');
+
+  // Prefill from the user's default story audience (settings slice 2). Functional set:
+  // if the user already picked before the fetch lands, their pick wins.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const tok = await getToken();
+        const p = await api.getPreferences(tok);
+        const def = p.storyDefaultAudience;
+        if (alive && def && def !== 'everyone') {
+          setAudience((cur) => (cur === 'everyone' ? def : cur));
+        }
+      } catch {
+        /* default stays everyone */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [getToken]);
+
   const [posting, setPosting] = useState(false);
   const [captionFocused, setCaptionFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);

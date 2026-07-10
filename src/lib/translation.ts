@@ -180,8 +180,8 @@ export async function translateInbound(
  *
  * A user's translation FIX teaches the shared cache, which makes the corrected text a
  * derived-data crossing: it may leave the device only when (a) the on-device
- * anonymization filter passes it and (b) the user's translation_improvement consent row
- * is granted (principle 4: no row, no crossing). Returns the text to attach, or
+ * anonymization filter passes it and (b) the user's translation_caching consent row
+ * is granted (the settings toggle that governs anonymized phrases entering the shared cache) (principle 4: no row, no crossing). Returns the text to attach, or
  * undefined to send the signal text-free (confidence still tunes server-side; the
  * user's own local rendering is already fixed either way, so the seamless UX loses
  * nothing). The BFF and substrate enforce the same rules as backstops.
@@ -194,7 +194,7 @@ async function hasImprovementConsent(bearer: string): Promise<boolean> {
   if (consentCache && Date.now() - consentCache.at < CONSENT_TTL_MS) return consentCache.granted;
   try {
     const consents = await api.listConsents(bearer);
-    const granted = consents.some((c) => c.consentType === 'translation_improvement' && c.status === 'granted');
+    const granted = consents.some((c) => c.consentType === 'translation_caching' && c.status === 'granted');
     consentCache = { granted, at: Date.now() };
     return granted;
   } catch {

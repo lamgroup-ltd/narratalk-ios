@@ -11,9 +11,10 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "echo 'lint: TODO'",
-    "test": "echo 'test: TODO'"
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@narratalk/config": "workspace:*"
+    "@narratalk/config": "workspace:*",
+    "vitest": "^2.1.8"
   }
 }

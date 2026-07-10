@@ -99,6 +99,9 @@ import { Image as ExpoImage } from 'expo-image';
 import { ProfileViewModal } from '../../src/components/ProfileViewModal';
 import { RelationshipPicker } from '../../src/components/RelationshipPicker';
 import { ConversationDeepMindSheet } from '../../src/components/ConversationDeepMindSheet';
+import { ConversationMediaSheet } from '../../src/components/ConversationMediaSheet';
+import { WallpaperSheet } from '../../src/components/WallpaperSheet';
+import { getWallpaper, setWallpaper, wallpaperColor } from '../../src/lib/wallpaper';
 import { ReportSheet } from '../../src/components/ReportSheet';
 import { StickerPicker } from '../../src/components/StickerPicker';
 import {
@@ -133,7 +136,7 @@ import { subscribeToConversation, type RealtimeEvent } from '../../src/lib/realt
 import { playTone } from '../../src/lib/tones';
 import { getOutboundPreview, loadOutboundPreview } from '../../src/lib/prefs';
 import { translateInbound, recordSignal, prepareCorrectionForSharing, languageLabel, type InboundTranslation } from '../../src/lib/translation';
-import { getCachedMessagesSync, getCachedMessagesAsync, setCachedMessages, takeInflightMessages } from '../../src/lib/message-cache';
+import { getCachedMessagesSync, getCachedMessagesAsync, setCachedMessages, removeCachedMessages, takeInflightMessages } from '../../src/lib/message-cache';
 import {
   languageHasRelationalAddress,
   RELATIONSHIP_PICKER_ENABLED,
@@ -895,6 +898,13 @@ export default function ConversationScreen() {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [relationshipOpen, setRelationshipOpen] = useState(false);
   const [deepmindOpen, setDeepmindOpen] = useState(false);
+  const [mediaSheetOpen, setMediaSheetOpen] = useState(false);
+  // Per-chat wallpaper (settings slice 3c): client-local tint behind the message list.
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [wallpaper, setWallpaperKey] = useState<string | null>(null);
+  useEffect(() => {
+    void getWallpaper(id).then(setWallpaperKey);
+  }, [id]);
   const [blocked, setBlocked] = useState<boolean | null>(null);
   // Friend status with the 1:1 counterpart, drives Add friend / Unfriend in the overflow
   // (mirrors web ConversationActionsMenu). null = not a direct chat or not resolved yet.
@@ -2627,6 +2637,21 @@ export default function ConversationScreen() {
   }, [messages, counterpartLang, id, outboundRegister, outboundAddrSettled]);
 
 
+  // Clear chat FOR ME (settings slice 3): server hides my history (cleared_before),
+  // local caches purge (message cache eviction also purges the sqlite search corpus),
+  // and the visible list empties. The other members see nothing change.
+  const handleClearChat = useCallback(async () => {
+    try {
+      const bearer = bearerRef.current;
+      if (!bearer) return;
+      await api.clearConversation(bearer, id);
+      removeCachedMessages(id);
+      setMessages([]);
+    } catch {
+      Alert.alert(t('Clear chat'), t('Could not clear this chat. Try again.'));
+    }
+  }, [id]);
+
   const handleToggleBlock = useCallback(async () => {
     if (!otherIdentityId) return;
     setOverflowBusy(true);
@@ -3797,7 +3822,7 @@ export default function ConversationScreen() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardAvoidingView
-        style={{ flex: 1, backgroundColor: theme.chatBg }}
+        style={{ flex: 1, backgroundColor: wallpaperColor(wallpaper) ?? theme.chatBg }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
@@ -4314,7 +4339,7 @@ export default function ConversationScreen() {
             shows a dark tile + play triangle (Image cannot decode a video frame); a photo shows its
             thumbnail. Sits in the same keyboard-following region as the reply preview + composer. */}
         {staged.length > 0 ? (
-          <View style={[styles.stagedTray, { backgroundColor: theme.chatBg }]}>
+          <View style={[styles.stagedTray, { backgroundColor: wallpaperColor(wallpaper) ?? theme.chatBg }]}>
             {staged.map((s) => (
               <View key={s.id} style={styles.stagedItem}>
                 <View style={[styles.stagedThumbWrap, { borderColor: theme.border }]}>
@@ -4358,7 +4383,7 @@ export default function ConversationScreen() {
             styles.composer,
             // Drop the home-indicator inset while the keyboard is up (it sits under the keyboard), so
             // the composer hugs the keyboard with no dead gap (Telegram-style); restore it when hidden.
-            { backgroundColor: theme.chatBg, paddingBottom: kbVisible ? 8 : insets.bottom + 10 },
+            { backgroundColor: wallpaperColor(wallpaper) ?? theme.chatBg, paddingBottom: kbVisible ? 8 : insets.bottom + 10 },
           ]}
         >
           <View style={[styles.inputPill, { backgroundColor: theme.surface, borderColor: theme.grape }]}>
@@ -4585,7 +4610,22 @@ export default function ConversationScreen() {
           />
         ) : null}
 
-        <ConversationDeepMindSheet
+        <ConversationMediaSheet
+        visible={mediaSheetOpen}
+        conversationId={id}
+        onClose={() => setMediaSheetOpen(false)}
+      />
+      <WallpaperSheet
+        visible={wallpaperOpen}
+        current={wallpaper}
+        onPick={(key) => {
+          // Live preview: the pick applies behind the sheet; Done dismisses.
+          setWallpaperKey(key);
+          void setWallpaper(id, key);
+        }}
+        onClose={() => setWallpaperOpen(false)}
+      />
+      <ConversationDeepMindSheet
           visible={deepmindOpen}
           conversationId={id}
           translationDisplay={translationDisplay}
@@ -4619,6 +4659,50 @@ export default function ConversationScreen() {
                       activeOpacity={0.75}
                     >
                       <Text style={[styles.overflowItemText, { color: theme.ink }]}>{t('This conversation')}</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.overflowItem}
+                      onPress={() => {
+                        setOverflowOpen(false);
+                        setTimeout(() => setMediaSheetOpen(true), 250);
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.overflowItemText, { color: theme.ink }]}>{t('Media and files')}</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.overflowItem}
+                      onPress={() => {
+                        setOverflowOpen(false);
+                        setTimeout(() => setWallpaperOpen(true), 250);
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.overflowItemText, { color: theme.ink }]}>{t('Wallpaper')}</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.overflowItem}
+                      onPress={() => {
+                        setOverflowOpen(false);
+                        Alert.alert(
+                          t('Clear chat'),
+                          t('Clear this chat for you? Messages disappear from your device only; the other side keeps theirs.'),
+                          [
+                            { text: t('Cancel'), style: 'cancel' },
+                            {
+                              text: t('Clear'),
+                              style: 'destructive',
+                              onPress: () => void handleClearChat(),
+                            },
+                          ],
+                        );
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.overflowItemText, { color: theme.ink }]}>{t('Clear chat')}</Text>
                     </TouchableOpacity>
 
                     {/* Block / Unblock (direct conversations only) */}

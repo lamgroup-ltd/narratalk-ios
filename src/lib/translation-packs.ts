@@ -229,3 +229,31 @@ export async function lookupLocalTelexCorrection(
     return null;
   }
 }
+
+/** Storage & data (settings slice 4): held pack pairs/languages and total cached phrases. */
+export async function packStats(): Promise<{ pairs: number; phrases: number }> {
+  await ensureHydrated();
+  await ensureTelexHydrated();
+  let phrases = 0;
+  for (const p of packs.values()) phrases += p.size;
+  for (const p of telexPacks.values()) phrases += p.size;
+  return { pairs: packs.size + telexPacks.size, phrases };
+}
+
+/** Drop all downloaded language packs (memory + disk). They re-sync automatically on
+ *  the next translation, so this only reclaims space, nothing is lost for good. */
+export async function clearPacks(): Promise<void> {
+  try {
+    packs.clear();
+    versions.clear();
+    telexPacks.clear();
+    telexVersions.clear();
+    syncState.clear();
+    const keys = (await AsyncStorage.getAllKeys()).filter(
+      (k) => k.startsWith('langpack') || k.startsWith('telexpack'),
+    );
+    if (keys.length > 0) await AsyncStorage.multiRemove(keys);
+  } catch {
+    /* best-effort */
+  }
+}

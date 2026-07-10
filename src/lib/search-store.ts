@@ -164,3 +164,26 @@ export async function searchStore(q: string, limit = 30): Promise<MessageDto[] |
     return null;
   }
 }
+
+/** Storage & data (settings slice 4): how many messages the offline search corpus holds. */
+export async function searchStats(): Promise<number> {
+  try {
+    const db = await open();
+    if (!db) return 0;
+    const row = await db.getFirstAsync<{ n: number }>('SELECT count(*) AS n FROM msg_search');
+    return row?.n ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Empty the offline search corpus. It rebuilds from message caches as chats are read. */
+export async function clearSearchStore(): Promise<void> {
+  try {
+    const db = await open();
+    if (!db) return;
+    await db.runAsync('DELETE FROM msg_search');
+  } catch {
+    /* best-effort */
+  }
+}

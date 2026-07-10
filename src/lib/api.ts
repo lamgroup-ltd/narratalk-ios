@@ -117,6 +117,12 @@ export interface ChatPreferencesDto {
   quietHoursEnd?: number;
   /** How push notifications show content: preview = full text, no_preview = "New message", off = silent. */
   notificationStyle?: NotificationStyleDto;
+  /** WhatsApp reciprocity: off means others stop seeing my read state AND I stop seeing theirs. */
+  readReceipts?: boolean;
+  /** What the story composer prefills. */
+  storyDefaultAudience?: 'everyone' | 'close_friends' | 'family' | 'work_contacts';
+  /** Who can message me: true = strangers land in chats; false = they land in message requests. */
+  acceptsColdMessages?: boolean;
 }
 
 export interface WhoAmI {
@@ -283,7 +289,11 @@ export interface ProfileLocation {
   country?: string;
 }
 
+export type ProfileVisibilityLevel = 'public' | 'connections' | 'private';
+
 export interface ProfileDto {
+  /** Per-field visibility map (NarraGraph-enforced). Absent fields default to public. */
+  visibility?: Record<string, ProfileVisibilityLevel>;
   identityId: string;
   displayName: string;
   handle?: string;
@@ -494,6 +504,18 @@ export interface FileRef {
 // --- Photowall (private, invite-only board surface) ---
 // Types mirror apps/narratalk-web/src/lib/api.ts exactly (lines 207-281).
 
+export type WallGiftState = 'pending' | 'placed' | 'dismissed';
+export interface WallGiftDto {
+  id: string;
+  wallId: string;
+  senderIdentityId: string;
+  kind: WallItemKind;
+  media: Record<string, unknown>;
+  message?: string;
+  fromLabel?: string;
+  state: WallGiftState;
+  createdAt: string;
+}
 export type WallItemKind =
   | 'photo' | 'video' | 'blog' | 'sticky' | 'sharpie' | 'sticker' | 'magnet' | 'decor' | 'washi' | 'card' | 'slot';
 
@@ -714,6 +736,26 @@ export const api = {
    * GET /v1/messages/search?q=&limit= -> { results: MessageDto[] }
    * Searches the caller's own messages (Nara Layer 1 recall via pg_trgm). q must be >= 2 chars.
    */
+  // Per-conversation media/file browser (settings slice 3).
+  listConversationMedia: async (
+    bearer: string,
+    conversationId: string,
+    opts: { kinds?: string[]; before?: string; limit?: number } = {},
+  ): Promise<MessageDto[]> => {
+    const parts: string[] = [];
+    if (opts.kinds?.length) parts.push(`kinds=${encodeURIComponent(opts.kinds.join(','))}`);
+    if (opts.before) parts.push(`before=${encodeURIComponent(opts.before)}`);
+    if (opts.limit) parts.push(`limit=${opts.limit}`);
+    const data = await req<{ results: MessageDto[] }>(
+      bearer,
+      'GET',
+      `/v1/conversations/${conversationId}/media${parts.length ? `?${parts.join('&')}` : ''}`,
+    );
+    return data.results;
+  },
+  // Clear chat FOR ME: my history empties; the other members see nothing change.
+  clearConversation: (bearer: string, conversationId: string) =>
+    req<{ ok: true }>(bearer, 'POST', `/v1/conversations/${conversationId}/clear`),
   searchMessages: async (bearer: string, q: string, limit = 30): Promise<MessageDto[]> => {
     const data = await req<{ results: MessageDto[] }>(
       bearer,
@@ -908,6 +950,9 @@ export const api = {
    * Mirrors web api(bearer).getMyProfile().
    */
   getMyProfile: (bearer: string) => req<ProfileDto | null>(bearer, 'GET', '/v1/profile/me'),
+  // Per-field profile visibility (Facebook-grade privacy). Partial patches merge server-side.
+  updateProfileVisibility: (bearer: string, visibility: Record<string, ProfileVisibilityLevel>) =>
+    req<ProfileDto>(bearer, 'PATCH', '/v1/profile/visibility', { visibility }),
 
   /**
    * PUT /v1/profile/me -> ProfileDto
@@ -1402,6 +1447,24 @@ export const api = {
    * DELETE /v1/walls/:wallId/items/:itemId -> { ok: true }
    * Removes an item from the wall.
    */
+  // --- Photowall gifts (slice D). Mirrors web api(bearer).*WallGift* ---
+  listWallGifts: async (bearer: string, wallId: string): Promise<WallGiftDto[]> => {
+    const data = await req<{ results: WallGiftDto[] }>(bearer, 'GET', `/v1/walls/${encodeURIComponent(wallId)}/gifts`);
+    return data.results;
+  },
+  sendWallGift: (
+    bearer: string,
+    wallId: string,
+    body: { kind?: WallItemKind; media?: Record<string, unknown>; message?: string; fromLabel?: string },
+  ) => req<{ id: string }>(bearer, 'POST', `/v1/walls/${encodeURIComponent(wallId)}/gifts`, body),
+  placeWallGift: (
+    bearer: string,
+    wallId: string,
+    giftId: string,
+    pos: { x: number; y: number; w?: number; h?: number; rot?: number; z?: number },
+  ) => req<{ id: string }>(bearer, 'PATCH', `/v1/walls/${encodeURIComponent(wallId)}/gifts/${encodeURIComponent(giftId)}`, pos),
+  dismissWallGift: (bearer: string, wallId: string, giftId: string) =>
+    req<{ ok: true }>(bearer, 'PATCH', `/v1/walls/${encodeURIComponent(wallId)}/gifts/${encodeURIComponent(giftId)}`, { action: 'dismiss' }),
   deleteWallItem: (bearer: string, wallId: string, itemId: string): Promise<{ ok: true }> =>
     req<{ ok: true }>(bearer, 'DELETE', `/v1/walls/${encodeURIComponent(wallId)}/items/${encodeURIComponent(itemId)}`),
 

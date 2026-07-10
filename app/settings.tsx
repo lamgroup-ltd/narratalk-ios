@@ -50,7 +50,37 @@ import {
   type ChatPreferencesDto,
   type ConsentDto,
   type BlockedIdentityDto,
+  type ProfileVisibilityLevel,
 } from '../src/lib/api';
+import { countCachedConversations, clearAllMessageCaches } from '../src/lib/message-cache';
+import { packStats, clearPacks } from '../src/lib/translation-packs';
+import { searchStats, clearSearchStore } from '../src/lib/search-store';
+
+// Per-field profile visibility (Facebook-grade privacy; NarraGraph enforces it).
+// Identity fields (name, handle) are not listed: they stay public by design.
+const VIS_FIELDS: { key: string; label: string }[] = [
+  { key: 'avatarUrl', label: 'Profile photo' },
+  { key: 'bio', label: 'Bio' },
+  { key: 'location', label: 'Location' },
+  { key: 'phone', label: 'Phone number' },
+  { key: 'birthDate', label: 'Birthday' },
+  { key: 'gender', label: 'Gender' },
+  { key: 'languages', label: 'Languages' },
+  { key: 'culturalBackground', label: 'Cultural background' },
+  { key: 'weddingDate', label: 'Wedding date' },
+];
+const STORY_AUDIENCES: { value: 'everyone' | 'close_friends' | 'family' | 'work_contacts'; label: string }[] = [
+  { value: 'everyone', label: 'Everyone' },
+  { value: 'close_friends', label: 'Close friends' },
+  { value: 'family', label: 'Family' },
+  { value: 'work_contacts', label: 'Work contacts' },
+];
+const VIS_LEVELS: { value: ProfileVisibilityLevel; label: string }[] = [
+  { value: 'public', label: 'Everyone' },
+  { value: 'connections', label: 'Connections' },
+  { value: 'private', label: 'Only me' },
+];
+
 import { setHideOriginal, loadHideOriginal, loadOutboundPreview, setOutboundPreview } from '../src/lib/prefs';
 import { diagnosePush } from '../src/lib/push';
 import { Avatar } from '../src/components/Avatar';
@@ -360,6 +390,44 @@ export default function SettingsScreen() {
 
   // Identity / profile
   const [profile, setProfile] = useState<ProfileDto | null>(null);
+  const [visSaving, setVisSaving] = useState<string | null>(null);
+  // Storage & data (settings slice 4).
+  const [storage, setStorage] = useState<{ phrases: number; corpus: number; convos: number }>({ phrases: 0, corpus: 0, convos: 0 });
+  const [storageBusy, setStorageBusy] = useState<string | null>(null);
+  const loadStorage = useCallback(async () => {
+    const [p, n, c] = await Promise.all([packStats(), searchStats(), countCachedConversations()]);
+    setStorage({ phrases: p.phrases, corpus: n, convos: c });
+  }, []);
+  useEffect(() => { void loadStorage(); }, [loadStorage]);
+  const clearStorage = useCallback(async (which: 'packs' | 'search' | 'chats') => {
+    setStorageBusy(which);
+    try {
+      if (which === 'packs') await clearPacks();
+      else if (which === 'search') await clearSearchStore();
+      else await clearAllMessageCaches();
+      await loadStorage();
+    } finally {
+      setStorageBusy(null);
+    }
+  }, [loadStorage]);
+
+  const setFieldVisibility = async (fieldKey: string, level: ProfileVisibilityLevel): Promise<void> => {
+    setVisSaving(fieldKey);
+    try {
+      const tok = await getToken();
+      const patch =
+        fieldKey === 'languages'
+          ? { languagesNative: level, languagesFluent: level, languagesConvo: level }
+          : { [fieldKey]: level };
+      const updated = await api.updateProfileVisibility(tok, patch);
+      setProfile(updated);
+    } catch {
+      // Keep the previous value; the row re-renders from profile state (no dead toggles).
+    } finally {
+      setVisSaving(null);
+    }
+  };
+
   const [identityId, setIdentityId] = useState('');
   const [profileLoading, setProfileLoading] = useState(true);
 
@@ -762,6 +830,86 @@ export default function SettingsScreen() {
           <Text style={[styles.cardHint, { color: th.fg3 }]}>
             {t('These are off unless you turn them on. Sending and receiving messages, calls, and group chats never depend on any of these.')}
           </Text>
+          {/* Per-field profile visibility (NarraGraph-enforced; first product surface for it). */}
+          <Text style={[styles.cardHint, { color: th.fg3 }]}>
+            {t('Who can see each part of your profile.')}
+          </Text>
+          {VIS_FIELDS.map((f) => {
+            const current: ProfileVisibilityLevel =
+              (f.key === 'languages'
+                ? profile?.visibility?.['languagesNative']
+                : profile?.visibility?.[f.key]) ?? 'public';
+            return (
+              <View key={f.key} style={{ marginBottom: 14 }}>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: th.fg1, marginBottom: 7 }}>
+                  {t(f.label)}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {VIS_LEVELS.map((l) => {
+                    const active = current === l.value;
+                    return (
+                      <Pressable
+                        key={l.value}
+                        disabled={visSaving === f.key}
+                        onPress={() => void setFieldVisibility(f.key, l.value)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 6,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: active ? th.grape : th.border,
+                          backgroundColor: active ? th.grapeSoft : 'transparent',
+                          opacity: visSaving === f.key ? 0.5 : 1,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: active ? '700' : '500', color: active ? th.grape : th.fg2 }}>
+                          {t(l.label)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            );
+          })}
+          <ToggleRow
+            label={t('Read receipts')}
+            hint={t('When off, others do not see when you read, and you do not see when they read.')}
+            checked={prefs?.readReceipts ?? true}
+            busy={prefsLoading}
+            onChange={(v) => void patchPrefs({ readReceipts: v })}
+          />
+          <ToggleRow
+            label={t('Anyone can message me directly')}
+            hint={t('When off, messages from people outside your connections arrive as message requests.')}
+            checked={prefs?.acceptsColdMessages ?? false}
+            busy={prefsLoading}
+            onChange={(v) => void patchPrefs({ acceptsColdMessages: v })}
+          />
+          <Text style={{ fontSize: 14, fontWeight: '600', color: th.fg1, marginBottom: 7 }}>
+            {t('Default story audience')}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+            {STORY_AUDIENCES.map((a) => {
+              const active = (prefs?.storyDefaultAudience ?? 'everyone') === a.value;
+              return (
+                <Pressable
+                  key={a.value}
+                  disabled={prefsLoading}
+                  onPress={() => void patchPrefs({ storyDefaultAudience: a.value })}
+                  style={{
+                    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1,
+                    borderColor: active ? th.grape : th.border,
+                    backgroundColor: active ? th.grapeSoft : 'transparent',
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: active ? '700' : '500', color: active ? th.grape : th.fg2 }}>
+                    {t(a.label)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           {CONSENTS.map((c, i) => (
             <ToggleRow
               key={c.type}
@@ -841,6 +989,51 @@ export default function SettingsScreen() {
               <View style={[styles.knob, { transform: [{ translateX: !hideOrig ? 20 : 0 }] }]} />
             </Pressable>
           </View>
+        </View>
+
+        {/* Storage & data (settings slice 4). Everything here is device-local and
+            rebuildable: packs re-sync, the search corpus re-indexes, threads refetch. */}
+        <View style={[styles.section, { borderBottomColor: th.border }]}>
+          <SectionHeader>{t('Storage and data')}</SectionHeader>
+          {(
+            [
+              { key: 'packs' as const, label: t('Language packs'), detail: `${storage.phrases} ${t('phrases')}` },
+              { key: 'search' as const, label: t('Offline search history'), detail: `${storage.corpus} ${t('messages')}` },
+              { key: 'chats' as const, label: t('Chat cache'), detail: `${storage.convos} ${t('conversations')}` },
+            ]
+          ).map((row) => (
+            <View key={row.key} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: th.fg1 }}>{row.label}</Text>
+                <Text style={{ fontSize: 12, color: th.fg3, marginTop: 1 }}>{row.detail}</Text>
+              </View>
+              <Pressable
+                disabled={storageBusy !== null}
+                onPress={() => {
+                  if (row.key === 'chats') {
+                    Alert.alert(
+                      t('Clear chat cache'),
+                      t('Threads reload from the server next time you open them. Nothing is deleted from your account.'),
+                      [
+                        { text: t('Cancel'), style: 'cancel' },
+                        { text: t('Clear'), style: 'destructive', onPress: () => void clearStorage('chats') },
+                      ],
+                    );
+                  } else {
+                    void clearStorage(row.key);
+                  }
+                }}
+                style={{
+                  paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1,
+                  borderColor: th.border, opacity: storageBusy === row.key ? 0.5 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '600', color: th.fg2 }}>
+                  {storageBusy === row.key ? t('Clearing…') : t('Clear')}
+                </Text>
+              </Pressable>
+            </View>
+          ))}
         </View>
 
         {/* Blocked accounts. Web: flat section; each blocked person is a bordered
