@@ -5406,6 +5406,9 @@ const PHOTO_MIN_W = 132; // keep tiny/very-tall photos tappable
 const PHOTO_MIN_RATIO = 0.5; // tallest allowed (w/h); below this we letterbox via min width
 const PHOTO_MAX_RATIO = 2.2; // widest allowed (w/h)
 
+// Survives FlatList cell remount on scroll so a re-entered bubble knows its box size on first frame.
+const photoNaturalCache = new Map<string, { w: number; h: number }>();
+
 /** Compute the on-screen box (width/height) for a photo of natural size w x h. */
 function photoBoxSize(w: number, h: number): { width: number; height: number } {
   if (!(w > 0) || !(h > 0)) return { width: PHOTO_MAX_W, height: Math.round(PHOTO_MAX_W * 0.72) };
@@ -5443,15 +5446,19 @@ interface PhotoBubbleProps {
 }
 
 function PhotoBubble({ url, name, mine, radii, serverW, serverH, onPress, onLongPress, theme }: PhotoBubbleProps) {
+  const resolved = abs(url);
   // 'loading' until the first load/error fires; a missing url jumps straight to 'error'.
   const [state, setState] = useState<'loading' | 'ok' | 'error'>(url ? 'loading' : 'error');
-  // Natural size: seeded from the server payload when present, otherwise fetched once
-  // via Image.getSize and cached here so re-renders never refetch.
-  const [natural, setNatural] = useState<{ w: number; h: number } | null>(
-    serverW && serverH && serverW > 0 && serverH > 0 ? { w: serverW, h: serverH } : null,
-  );
+  // Seed priority: module cache → server payload dims → null (loadAsync fills it below).
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(() => {
+    if (resolved) {
+      const cached = photoNaturalCache.get(resolved);
+      if (cached) return cached;
+    }
+    if (serverW && serverH && serverW > 0 && serverH > 0) return { w: serverW, h: serverH };
+    return null;
+  });
 
-  const resolved = abs(url);
   useEffect(() => {
     if (natural || !resolved) return;
     let alive = true;
@@ -5459,7 +5466,11 @@ function PhotoBubble({ url, name, mine, radii, serverW, serverH, onPress, onLong
     // natural size AND warms the disk cache, so the render paints from cache.
     ExpoImage.loadAsync(resolved)
       .then((ref) => {
-        if (alive && ref && ref.width > 0 && ref.height > 0) setNatural({ w: ref.width, h: ref.height });
+        if (alive && ref && ref.width > 0 && ref.height > 0) {
+          const dims = { w: ref.width, h: ref.height };
+          photoNaturalCache.set(resolved, dims);
+          setNatural(dims);
+        }
       })
       .catch(() => {
         if (alive) setState('error');
