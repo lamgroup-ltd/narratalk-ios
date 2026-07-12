@@ -130,6 +130,7 @@ import {
   type MessageGroup,
   type ListItem,
 } from '../../src/lib/conversation-list';
+import { getCachedChatListSync } from '../../src/lib/convo-cache';
 import { NaraFab, NaraSheet } from '../../src/components/NaraSheet';
 import { AttentionBarImperative, type AttentionBarHandle } from '../../src/components/AttentionBar';
 import { subscribeToConversation, type RealtimeEvent } from '../../src/lib/realtime';
@@ -646,7 +647,8 @@ export default function ConversationScreen() {
   const insets = useSafeAreaInsets();
 
   const [convo, setConvo] = useState<ConversationSummaryDto | null>(null);
-  const [myId, setMyId] = useState<string | null>(null);
+  // Seed from cache so the first paint knows which side each bubble is on (no left-then-right flash).
+  const [myId, setMyId] = useState<string | null>(() => getCachedChatListSync()?.myId ?? null);
   // headerName + otherProfile are DERIVED (useMemo) from otherIdentityId + profiles + convo, just
   // below where otherIdentityId is computed. They were one-shot state set in boot, which left the
   // header stuck on a generic "Conversation" when getConversation returned incomplete memberIds.
@@ -2805,9 +2807,11 @@ export default function ConversationScreen() {
   // ---------------------------------------------------------------------------
 
   // messages is stored newest-first (inverted FlatList). Build items from ascending order.
+  // Wait for myId — otherwise every group renders mine=false then flips sides once it lands.
   const listItems = useMemo<ListItem[]>(() => {
+    if (!myId) return [];
     const ascending = [...messages].reverse();
-    const items = buildListItems(ascending, myId ?? '', profiles, firstUnreadId);
+    const items = buildListItems(ascending, myId, profiles, firstUnreadId);
     // Reverse for the inverted FlatList (newest item at data[0]).
     return items.reverse();
   }, [messages, myId, profiles, firstUnreadId]);
