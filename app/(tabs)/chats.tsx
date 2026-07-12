@@ -59,11 +59,7 @@ function isSavedConversation(
   myId: string | null,
   savedConvId: string | null,
 ): boolean {
-  if (savedConvId && conv.id === savedConvId) return true;
-  // NEVER treat a group as saved messages. A freshly-made group whose other members are not active
-  // yet (invited / request_pending) has only me in the active member_ids, which would otherwise make
-  // it wrongly show as a second "Saved messages" row. The only-me heuristic below is just a fallback
-  // for the real self-conversation before savedConvId loads.
+  if (savedConvId) return conv.id === savedConvId;
   if (conv.type === 'group') return false;
   const members = conv.memberIds ?? [];
   return members.length === 1 && myId !== null && members[0] === myId;
