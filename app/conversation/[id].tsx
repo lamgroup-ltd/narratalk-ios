@@ -2422,19 +2422,18 @@ export default function ConversationScreen() {
     [otherIdentityId, profiles],
   );
   const headerName = useMemo(() => {
-    // A group with a real title wins.
-    if (isGroup && convo?.title) return convo.title;
-    // A 1:1 prefers the other person's name over any defaulted title.
-    if (otherProfile?.displayName) return otherProfile.displayName;
-    // Untitled group: name it from its members (Messenger style: "Alice, Bob, Carol") instead of the
-    // generic word "Conversation".
     if (isGroup) {
+      if (convo?.title) return convo.title;
+      // Untitled group: name it from its members (Messenger style: "Alice, Bob, Carol").
       const names = (convo?.memberIds ?? [])
         .filter((mid) => mid !== myId)
         .map((mid) => profiles.get(mid)?.displayName)
         .filter((n): n is string => !!n && n.trim().length > 0);
       if (names.length > 0) return names.join(', ');
+      return 'Conversation';
     }
+    // 1:1 prefers the other person's name over any defaulted title.
+    if (otherProfile?.displayName) return otherProfile.displayName;
     if (convo?.title) return convo.title;
     return 'Conversation';
   }, [isGroup, convo, otherProfile, profiles, myId]);
