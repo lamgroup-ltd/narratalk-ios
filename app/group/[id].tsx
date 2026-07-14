@@ -34,6 +34,7 @@ import {
   Image,
   Modal,
   Alert,
+  TextInput,
 } from 'react-native';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -123,6 +124,11 @@ export default function GroupScreen() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
+
+  // Rename modal state.
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renaming, setRenaming] = useState(false);
 
   // Resolve a batch of identityIds into the profile map (non-fatal on failure).
   const resolveInto = useCallback(async (tok: string, ids: string[]) => {
@@ -244,6 +250,34 @@ export default function GroupScreen() {
   const openPicker = () => {
     setSelected(new Set());
     setPickerOpen(true);
+  };
+
+  const openRename = () => {
+    setRenameDraft((conv?.title || '').trim());
+    setRenameOpen(true);
+  };
+
+  const confirmRename = async () => {
+    if (!conversationId || renaming) return;
+    const next = renameDraft.trim();
+    const prev = (conv?.title || '').trim();
+    if (!next || next === prev) {
+      setRenameOpen(false);
+      return;
+    }
+    try {
+      setRenaming(true);
+      const tok = await getToken();
+      setConv((c) => (c ? { ...c, title: next } : c));
+      const updated = await api.renameConversation(tok, conversationId, next);
+      setConv(updated);
+    } catch (e) {
+      setConv((c) => (c ? { ...c, title: prev || undefined } : c));
+      setError(e instanceof Error ? e.message : t('Could not rename this group.'));
+    } finally {
+      setRenaming(false);
+      setRenameOpen(false);
+    }
   };
 
   const toggleSelected = (personId: string) => {
@@ -379,12 +413,19 @@ export default function GroupScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 40 }]}
         >
-          {/* A) Group identity card. */}
+          {/* A) Group identity card. Tap title to rename (any member can). */}
           <View style={[styles.identity, { backgroundColor: th.surface, borderColor: th.border }]}>
             <Av id={conversationId ?? 'group'} label={title} size={84} />
-            <Text style={[styles.identityTitle, { color: th.ink, fontFamily: th.fontDisplay }]} numberOfLines={2}>
-              {title}
-            </Text>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={isGroup ? openRename : undefined}
+              disabled={!isGroup}
+              accessibilityLabel={isGroup ? t('Rename group') : undefined}
+            >
+              <Text style={[styles.identityTitle, { color: th.ink, fontFamily: th.fontDisplay }]} numberOfLines={2}>
+                {title}
+              </Text>
+            </TouchableOpacity>
             <Text style={[styles.identitySub, { color: th.fg3 }]}>{memberCountLabel}</Text>
           </View>
 
@@ -548,6 +589,55 @@ export default function GroupScreen() {
                   <Text style={styles.sheetAddText}>
                     {selected.size > 0 ? `${t('Add')} (${selected.size})` : t('Add')}
                   </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Rename-group modal. Any member can rename. */}
+      <Modal
+        visible={renameOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!renaming) setRenameOpen(false); }}
+      >
+        <View style={[styles.modalScrim, styles.centerScrim]}>
+          <View style={[styles.renameCard, { backgroundColor: th.surface }]}>
+            <Text style={[styles.sheetTitle, { color: th.ink, fontFamily: th.fontDisplay }]}>{t('Rename group')}</Text>
+            <TextInput
+              value={renameDraft}
+              onChangeText={setRenameDraft}
+              placeholder={t('Group name')}
+              placeholderTextColor={th.fg3}
+              maxLength={80}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={() => void confirmRename()}
+              style={[styles.renameInput, { color: th.ink, borderColor: th.border, backgroundColor: th.surfaceSunken }]}
+            />
+            <View style={styles.sheetActions}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => { if (!renaming) setRenameOpen(false); }}
+                style={[styles.sheetCancel, { borderColor: th.border }]}
+              >
+                <Text style={[styles.sheetCancelText, { color: th.fg2 }]}>{t('Cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={renaming || !renameDraft.trim()}
+                onPress={() => void confirmRename()}
+                style={[
+                  styles.sheetAdd,
+                  { backgroundColor: th.grape, opacity: renaming || !renameDraft.trim() ? 0.5 : 1 },
+                ]}
+              >
+                {renaming ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.sheetAddText}>{t('Save')}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -736,6 +826,23 @@ const styles = StyleSheet.create({
   pickRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
   pickName: { flex: 1, fontSize: 14.5, fontFamily: fonts.bodySemiBold },
   check: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+
+  // Overrides modalScrim's flex-end so the rename card sits centered on screen.
+  centerScrim: { justifyContent: 'center', alignItems: 'center' },
+  renameCard: {
+    padding: 20,
+    borderRadius: radii.xl,
+    width: '86%',
+    maxWidth: 380,
+  },
+  renameInput: {
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    fontFamily: fonts.body,
+  },
 
   sheetActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   sheetCancel: {

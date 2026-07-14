@@ -712,6 +712,13 @@ export const api = {
     req<ConversationSummaryDto>(bearer, 'GET', `/v1/conversations/${encodeURIComponent(id)}`),
 
   /**
+   * PATCH /v1/conversations/:id -> ConversationSummaryDto
+   * Rename a group. Any member can call this (no owner/admin gate).
+   */
+  renameConversation: (bearer: string, id: string, title: string) =>
+    req<ConversationSummaryDto>(bearer, 'PATCH', `/v1/conversations/${encodeURIComponent(id)}`, { title }),
+
+  /**
    * GET /v1/conversations/:id/messages?limit=100[&before=<ISO>] -> { results: MessageDto[] }
    * Unwraps .results, then sorts ascending by sentAt (server sends newest first).
    * Pass `before` (an ISO timestamp) to fetch the page of messages with sent_at < before

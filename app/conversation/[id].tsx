@@ -130,6 +130,7 @@ import {
   type MessageGroup,
   type ListItem,
 } from '../../src/lib/conversation-list';
+import { getCachedChatListSync } from '../../src/lib/convo-cache';
 import { NaraFab, NaraSheet } from '../../src/components/NaraSheet';
 import { AttentionBarImperative, type AttentionBarHandle } from '../../src/components/AttentionBar';
 import { subscribeToConversation, type RealtimeEvent } from '../../src/lib/realtime';
@@ -646,7 +647,8 @@ export default function ConversationScreen() {
   const insets = useSafeAreaInsets();
 
   const [convo, setConvo] = useState<ConversationSummaryDto | null>(null);
-  const [myId, setMyId] = useState<string | null>(null);
+  // Seed from cache so the first paint knows which side each bubble is on (no left-then-right flash).
+  const [myId, setMyId] = useState<string | null>(() => getCachedChatListSync()?.myId ?? null);
   // headerName + otherProfile are DERIVED (useMemo) from otherIdentityId + profiles + convo, just
   // below where otherIdentityId is computed. They were one-shot state set in boot, which left the
   // header stuck on a generic "Conversation" when getConversation returned incomplete memberIds.
@@ -2420,19 +2422,18 @@ export default function ConversationScreen() {
     [otherIdentityId, profiles],
   );
   const headerName = useMemo(() => {
-    // A group with a real title wins.
-    if (isGroup && convo?.title) return convo.title;
-    // A 1:1 prefers the other person's name over any defaulted title.
-    if (otherProfile?.displayName) return otherProfile.displayName;
-    // Untitled group: name it from its members (Messenger style: "Alice, Bob, Carol") instead of the
-    // generic word "Conversation".
     if (isGroup) {
+      if (convo?.title) return convo.title;
+      // Untitled group: name it from its members (Messenger style: "Alice, Bob, Carol").
       const names = (convo?.memberIds ?? [])
         .filter((mid) => mid !== myId)
         .map((mid) => profiles.get(mid)?.displayName)
         .filter((n): n is string => !!n && n.trim().length > 0);
       if (names.length > 0) return names.join(', ');
+      return 'Conversation';
     }
+    // 1:1 prefers the other person's name over any defaulted title.
+    if (otherProfile?.displayName) return otherProfile.displayName;
     if (convo?.title) return convo.title;
     return 'Conversation';
   }, [isGroup, convo, otherProfile, profiles, myId]);
@@ -2805,9 +2806,11 @@ export default function ConversationScreen() {
   // ---------------------------------------------------------------------------
 
   // messages is stored newest-first (inverted FlatList). Build items from ascending order.
+  // Wait for myId — otherwise every group renders mine=false then flips sides once it lands.
   const listItems = useMemo<ListItem[]>(() => {
+    if (!myId) return [];
     const ascending = [...messages].reverse();
-    const items = buildListItems(ascending, myId ?? '', profiles, firstUnreadId);
+    const items = buildListItems(ascending, myId, profiles, firstUnreadId);
     // Reverse for the inverted FlatList (newest item at data[0]).
     return items.reverse();
   }, [messages, myId, profiles, firstUnreadId]);
@@ -5402,6 +5405,9 @@ const PHOTO_MIN_W = 132; // keep tiny/very-tall photos tappable
 const PHOTO_MIN_RATIO = 0.5; // tallest allowed (w/h); below this we letterbox via min width
 const PHOTO_MAX_RATIO = 2.2; // widest allowed (w/h)
 
+// Survives FlatList cell remount on scroll so a re-entered bubble knows its box size on first frame.
+const photoNaturalCache = new Map<string, { w: number; h: number }>();
+
 /** Compute the on-screen box (width/height) for a photo of natural size w x h. */
 function photoBoxSize(w: number, h: number): { width: number; height: number } {
   if (!(w > 0) || !(h > 0)) return { width: PHOTO_MAX_W, height: Math.round(PHOTO_MAX_W * 0.72) };
@@ -5439,15 +5445,19 @@ interface PhotoBubbleProps {
 }
 
 function PhotoBubble({ url, name, mine, radii, serverW, serverH, onPress, onLongPress, theme }: PhotoBubbleProps) {
+  const resolved = abs(url);
   // 'loading' until the first load/error fires; a missing url jumps straight to 'error'.
   const [state, setState] = useState<'loading' | 'ok' | 'error'>(url ? 'loading' : 'error');
-  // Natural size: seeded from the server payload when present, otherwise fetched once
-  // via Image.getSize and cached here so re-renders never refetch.
-  const [natural, setNatural] = useState<{ w: number; h: number } | null>(
-    serverW && serverH && serverW > 0 && serverH > 0 ? { w: serverW, h: serverH } : null,
-  );
+  // Seed priority: module cache → server payload dims → null (loadAsync fills it below).
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(() => {
+    if (resolved) {
+      const cached = photoNaturalCache.get(resolved);
+      if (cached) return cached;
+    }
+    if (serverW && serverH && serverW > 0 && serverH > 0) return { w: serverW, h: serverH };
+    return null;
+  });
 
-  const resolved = abs(url);
   useEffect(() => {
     if (natural || !resolved) return;
     let alive = true;
@@ -5455,7 +5465,11 @@ function PhotoBubble({ url, name, mine, radii, serverW, serverH, onPress, onLong
     // natural size AND warms the disk cache, so the render paints from cache.
     ExpoImage.loadAsync(resolved)
       .then((ref) => {
-        if (alive && ref && ref.width > 0 && ref.height > 0) setNatural({ w: ref.width, h: ref.height });
+        if (alive && ref && ref.width > 0 && ref.height > 0) {
+          const dims = { w: ref.width, h: ref.height };
+          photoNaturalCache.set(resolved, dims);
+          setNatural(dims);
+        }
       })
       .catch(() => {
         if (alive) setState('error');

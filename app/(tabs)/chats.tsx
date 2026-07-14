@@ -25,7 +25,7 @@ import { useApiToken } from '../../src/lib/auth';
 import { api, type ConversationSummaryDto, type ChatProfileDto } from '../../src/lib/api';
 import { prefetchMessages, removeCachedMessages } from '../../src/lib/message-cache';
 import { getCachedChatListSync, getCachedChatListAsync, setCachedChatList } from '../../src/lib/convo-cache';
-import { useTheme, fonts, warmShadows, radii } from '../../src/theme';
+import { useTheme, fonts, warmShadows, radii, spacing } from '../../src/theme';
 import { StoriesRail, type AuthorGroup } from '../../src/components/StoriesRail';
 import { ChatRow } from '../../src/components/ChatRow';
 import {
@@ -59,11 +59,7 @@ function isSavedConversation(
   myId: string | null,
   savedConvId: string | null,
 ): boolean {
-  if (savedConvId && conv.id === savedConvId) return true;
-  // NEVER treat a group as saved messages. A freshly-made group whose other members are not active
-  // yet (invited / request_pending) has only me in the active member_ids, which would otherwise make
-  // it wrongly show as a second "Saved messages" row. The only-me heuristic below is just a fallback
-  // for the real self-conversation before savedConvId loads.
+  if (savedConvId) return conv.id === savedConvId;
   if (conv.type === 'group') return false;
   const members = conv.memberIds ?? [];
   return members.length === 1 && myId !== null && members[0] === myId;
@@ -1289,7 +1285,6 @@ export default function ChatsScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 48 },
-  // Chat rows sit in an 8px-inset scroll area (web `.chatlist` on mobile).
-  rowGutter: { paddingHorizontal: 8 },
+  rowGutter: { paddingHorizontal: spacing[4], marginBottom: spacing[2] },
   empty: { fontSize: 15, fontFamily: fonts.body },
 });
