@@ -688,6 +688,23 @@ export default function SettingsScreen() {
           <ChevronRight color={th.fg3} size={18} />
         </TouchableOpacity>
 
+        {/* Send something. Opens app/storefront.tsx (ADR-0040, sender side).
+            Checkout is a practice mock until Stripe Connect is wired; the
+            screen says so plainly rather than looking like a real payment. */}
+        <TouchableOpacity
+          style={[styles.navCard, { backgroundColor: th.surface, borderColor: th.border }]}
+          onPress={() => router.push('/storefront' as never)}
+          activeOpacity={0.7}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.navCardTitle, { color: th.ink }]} numberOfLines={1}>{t('Send something')}</Text>
+            <Text style={[styles.navCardSub, { color: th.fg3 }]} numberOfLines={1}>
+              {t('Have a real thing delivered to someone you love.')}
+            </Text>
+          </View>
+          <ChevronRight color={th.fg3} size={18} />
+        </TouchableOpacity>
+
         {/* Deliveries. Opens app/gift-delivery.tsx (ADR-0041): the consent
             screen where a gift on hold gets pointed at one of your addresses.
             The person who sent it is never shown your answer. */}
