@@ -38,6 +38,7 @@ import * as Haptics from 'expo-haptics';
 import {
   backend,
   formatMinor,
+  sendFailureOf,
   statusLabel,
   type StorefrontItem,
   type SentGift,
@@ -254,8 +255,32 @@ function GiftComposer({
           : t('They will be asked where it should go. You will not be shown the address.'),
       );
       onSent();
-    } catch {
-      Alert.alert(t('Could not send that'), t('Please try again.'));
+    } catch (e) {
+      // "Please try again" is wrong for most of these: retrying will never
+      // make a stranger reachable and will never switch payments on. Say what
+      // actually happened, and only suggest retrying when retrying can work.
+      switch (sendFailureOf(e)) {
+        case 'not_reachable':
+          Alert.alert(
+            t('You can only send to people you talk to'),
+            t('Start a conversation with them first, then send this.'),
+          );
+          break;
+        case 'gone':
+          Alert.alert(
+            t('That is no longer available'),
+            t('The seller took it down. Pick something else.'),
+          );
+          break;
+        case 'payments_off':
+          Alert.alert(
+            t('Sending is not switched on yet'),
+            t('Nothing was charged. This is on our side, not yours.'),
+          );
+          break;
+        default:
+          Alert.alert(t('Could not send that'), t('Please try again.'));
+      }
     } finally {
       setPaying(false);
     }

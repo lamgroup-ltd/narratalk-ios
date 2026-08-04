@@ -659,6 +659,48 @@ export interface InferRegisterResult {
   theirRegister: { firstPerson: string; secondPerson: string } | null;
 }
 
+/**
+ * A thing for sale. Mirrors the server's itemDto in
+ * apps/narratalk-api/src/routes/orders.ts.
+ *
+ * Only ACTIVE items are ever returned, so there is no status field here: if
+ * you can see it, you can buy it.
+ */
+export interface StorefrontItemDto {
+  id: string;
+  title: string;
+  description: string;
+  price_minor: number;
+  currency: string;
+  emoji: string;
+  seller_id: string;
+  seller_name: string;
+}
+
+/**
+ * A gift order. Mirrors the server's orderDto.
+ *
+ * Note what is NOT here and never will be: any address, and any card detail.
+ * The sender's view of their own gift is who, what, how much, and where in
+ * the journey (ADR-0041). `engagement_id` is the substrate's durable handle
+ * for the transaction, which is what makes it reviewable later (ADR-0039).
+ */
+export interface GiftOrderDto {
+  id: string;
+  item_id: string;
+  item_title: string;
+  seller_id: string;
+  seller_name: string;
+  price_minor: number;
+  currency: string;
+  sender_identity_id: string;
+  recipient_identity_id: string;
+  note: string;
+  status: 'awaiting_address' | 'preparing' | 'shipped' | 'delivered' | 'cancelled';
+  placed_at: string;
+  engagement_id: string;
+}
+
 // --- Lightweight client caches ---------------------------------------------
 // CLAUDE.md principle 10: never refetch session-stable identity for no reason, and cache profile data
 // for up to 60s. These module-level caches persist across screen mounts/tab switches (which otherwise
@@ -2273,4 +2315,52 @@ export const api = {
     input: { language: string; messages: Array<{ fromMe: boolean; text: string }> },
   ): Promise<InferRegisterResult> =>
     req<InferRegisterResult>(bearer, 'POST', '/v1/infer-register', input),
+
+  // ------------------------------------------------------- commerce (ADR-0040)
+  //
+  // NarraTalk executes commerce; the substrate records the human facts. These
+  // routes are the execution half: catalogue, orders, money. The consent half
+  // (address book, deliver-to grants) is src/lib/commerce.ts against the
+  // substrate with a different token. Do not merge the two.
+  //
+  // Nothing here carries a postal address in either direction. The recipient
+  // releases theirs once, to the courier, through the substrate (ADR-0041).
+
+  /** GET /v1/storefront/items -> { results: StorefrontItemDto[] } */
+  listStorefrontItems: async (bearer: string): Promise<StorefrontItemDto[]> => {
+    const data = await req<{ results: StorefrontItemDto[] }>(bearer, 'GET', '/v1/storefront/items');
+    return data.results;
+  },
+
+  /**
+   * POST /v1/orders -> GiftOrderDto
+   *
+   * The body carries an item id and NOT a price. The server reads price,
+   * title, and seller from the catalogue row; anything this client sent about
+   * money would be ignored, which is why there is nowhere to put it.
+   *
+   * Fails 403 recipient_not_reachable if the sender does not already share a
+   * conversation with the recipient, and 503 payments_not_configured until
+   * Stripe is wired.
+   */
+  placeOrder: (
+    bearer: string,
+    input: { itemId: string; recipientIdentityId: string; note?: string },
+  ): Promise<GiftOrderDto> => req<GiftOrderDto>(bearer, 'POST', '/v1/orders', input),
+
+  /** GET /v1/orders -> { results: GiftOrderDto[] } (gifts I sent) */
+  listSentOrders: async (bearer: string): Promise<GiftOrderDto[]> => {
+    const data = await req<{ results: GiftOrderDto[] }>(bearer, 'GET', '/v1/orders');
+    return data.results;
+  },
+
+  /** GET /v1/orders/received -> { results: GiftOrderDto[] } (gifts coming to me) */
+  listReceivedOrders: async (bearer: string): Promise<GiftOrderDto[]> => {
+    const data = await req<{ results: GiftOrderDto[] }>(bearer, 'GET', '/v1/orders/received');
+    return data.results;
+  },
+
+  /** POST /v1/orders/:id/cancel -> { ok: true }. Refused once it has shipped. */
+  cancelOrder: (bearer: string, orderId: string): Promise<{ ok: true }> =>
+    req<{ ok: true }>(bearer, 'POST', `/v1/orders/${encodeURIComponent(orderId)}/cancel`),
 };
