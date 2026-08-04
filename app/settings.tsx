@@ -688,6 +688,39 @@ export default function SettingsScreen() {
           <ChevronRight color={th.fg3} size={18} />
         </TouchableOpacity>
 
+        {/* Deliveries. Opens app/gift-delivery.tsx (ADR-0041): the consent
+            screen where a gift on hold gets pointed at one of your addresses.
+            The person who sent it is never shown your answer. */}
+        <TouchableOpacity
+          style={[styles.navCard, { backgroundColor: th.surface, borderColor: th.border }]}
+          onPress={() => router.push('/gift-delivery' as never)}
+          activeOpacity={0.7}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.navCardTitle, { color: th.ink }]} numberOfLines={1}>{t('Deliveries')}</Text>
+            <Text style={[styles.navCardSub, { color: th.fg3 }]} numberOfLines={1}>
+              {t('Where gifts sent to you should go.')}
+            </Text>
+          </View>
+          <ChevronRight color={th.fg3} size={18} />
+        </TouchableOpacity>
+
+        {/* Addresses. Opens app/addresses.tsx. Encrypted under this person's
+            own key; senders never see them (ADR-0041). */}
+        <TouchableOpacity
+          style={[styles.navCard, { backgroundColor: th.surface, borderColor: th.border }]}
+          onPress={() => router.push('/addresses' as never)}
+          activeOpacity={0.7}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.navCardTitle, { color: th.ink }]} numberOfLines={1}>{t('Addresses')}</Text>
+            <Text style={[styles.navCardSub, { color: th.fg3 }]} numberOfLines={1}>
+              {t('Private to you. Only ever released one gift at a time.')}
+            </Text>
+          </View>
+          <ChevronRight color={th.fg3} size={18} />
+        </TouchableOpacity>
+
         {/* Error banner */}
         {error ? (
           <View style={[styles.errorBanner, { backgroundColor: th.coralSoft, borderColor: th.coral }]}>
